@@ -1,0 +1,484 @@
+{
+  "name": "Audience Question Content Planner",
+  "active": false,
+  "nodes": [
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000001",
+      "name": "Log Audience Question",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.4,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {
+        "authentication": "n8nUserAuth",
+        "requireExecuteAccess": true,
+        "formTitle": "Log Audience Question",
+        "formDescription": "Log one question from a comment or message. Remove private details first. Add public links only when appropriate.",
+        "formFields": {
+          "values": [
+            {
+              "fieldName": "questionText",
+              "fieldLabel": "Audience question",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "How do I export a PDF?"
+            },
+            {
+              "fieldName": "platform",
+              "fieldLabel": "Platform (optional)",
+              "fieldType": "text",
+              "requiredField": false,
+              "placeholder": "Instagram or YouTube"
+            },
+            {
+              "fieldName": "sourceUrl",
+              "fieldLabel": "Question or comment URL (optional)",
+              "fieldType": "text",
+              "requiredField": false,
+              "placeholder": "https://example.org/comment/1"
+            },
+            {
+              "fieldName": "postUrl",
+              "fieldLabel": "Related post URL (optional)",
+              "fieldType": "text",
+              "requiredField": false,
+              "placeholder": "https://example.org/post/1"
+            },
+            {
+              "fieldName": "receivedAt",
+              "fieldLabel": "Date received (optional, YYYY-MM-DD)",
+              "fieldType": "text",
+              "requiredField": false,
+              "placeholder": "2026-06-14"
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "appendAttribution": false,
+          "buttonLabel": "Save and review"
+        }
+      }
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000002",
+      "name": "Review Content Topics",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.4,
+      "position": [
+        0,
+        700
+      ],
+      "parameters": {
+        "authentication": "n8nUserAuth",
+        "requireExecuteAccess": true,
+        "formTitle": "Review Content Topics",
+        "formDescription": "Review recurring questions and one-off requests from the n8n Data Table without adding a new entry.",
+        "formFields": {
+          "values": []
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "appendAttribution": false,
+          "buttonLabel": "Build report"
+        }
+      }
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000003",
+      "name": "Validate Question",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        260
+      ],
+      "parameters": {
+        "jsCode": "'use strict';\n\nconst MAX_QUESTION_LENGTH = 1200;\nconst MAX_FIELD_LENGTH = 1500;\n\nfunction clean(value) {\n  return typeof value === 'string' ? value.trim() : '';\n}\n\nfunction normalizeQuestion(value) {\n  return String(value ?? '')\n    .normalize('NFKC')\n    .replace(/[\\u064B-\\u065F\\u0670\\u0640]/g, '')\n    .replace(/[\\u0623\\u0625\\u0622\\u0671]/g, '\\u0627')\n    .replace(/\\u0649/g, '\\u064a')\n    .replace(/[\\u0660-\\u0669]/g, digit => String('\\u0660\\u0661\\u0662\\u0663\\u0664\\u0665\\u0666\\u0667\\u0668\\u0669'.indexOf(digit)))\n    .toLowerCase()\n    .replace(/[\\p{P}\\p{S}]+/gu, ' ')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfunction validDate(value) {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const date = new Date(value + 'T00:00:00.000Z');\n  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;\n}\n\nfunction validHttpsUrl(value) {\n  try {\n    if (typeof value !== 'string' || value.length > MAX_FIELD_LENGTH) return false;\n    const url = new URL(value);\n    const host = url.hostname.toLowerCase().replace(/\\.$/, '');\n    if (url.protocol !== 'https:' || !host || url.username || url.password) return false;\n    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return false;\n    if (/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host) || host.includes(':') || !host.includes('.')) return false;\n    return true;\n  } catch {\n    return false;\n  }\n}\n\nfunction validateInput(input, today = new Date().toISOString().slice(0, 10)) {\n  const errors = [];\n  const data = input && typeof input === 'object' && !Array.isArray(input) ? input : {};\n  const questionText = clean(data.questionText);\n  const platform = clean(data.platform);\n  const sourceUrl = clean(data.sourceUrl);\n  const postUrl = clean(data.postUrl);\n  const receivedAt = clean(data.receivedAt) || today;\n  const normalizedQuestion = normalizeQuestion(questionText);\n\n  if (!questionText || questionText.length < 3 || questionText.length > MAX_QUESTION_LENGTH) {\n    errors.push('Enter a question of 3 to 1200 characters.');\n  }\n  if (platform.length > 80) errors.push('Use at most 80 characters for the platform.');\n  if (sourceUrl && !validHttpsUrl(sourceUrl)) errors.push('Enter a valid HTTPS question URL.');\n  if (postUrl && !validHttpsUrl(postUrl)) errors.push('Enter a valid HTTPS post URL.');\n  if (!validDate(receivedAt)) errors.push('Enter a valid date in YYYY-MM-DD format.');\n  if (!normalizedQuestion) errors.push('Include searchable letters or numbers.');\n\n  if (errors.length) {\n    return {\n      ok: false,\n      state: 'invalid_input',\n      summary: 'Correct the fields below and submit again.',\n      errors,\n    };\n  }\n\n  return {\n    ok: true,\n    record: { questionKey: normalizedQuestion, questionText, platform, sourceUrl, postUrl, receivedAt },\n    summary: 'Question validated. The report will refresh after saving.',\n  };\n}\n\n\nreturn [{json:validateInput($input.first()?.json)}];"
+      }
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000004",
+      "name": "Valid Question?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        470,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d3a6f5a2-03aa-4ac9-91a0-000000000041",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000005",
+      "name": "Save Question",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        710,
+        160
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "creator_question_intake"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "questionKey": "={{ $('Validate Question').first().json.record.questionKey }}",
+            "questionText": "={{ $('Validate Question').first().json.record.questionText }}",
+            "platform": "={{ $('Validate Question').first().json.record.platform }}",
+            "sourceUrl": "={{ $('Validate Question').first().json.record.sourceUrl }}",
+            "postUrl": "={{ $('Validate Question').first().json.record.postUrl }}",
+            "receivedAt": "={{ $('Validate Question').first().json.record.receivedAt }}"
+          },
+          "schema": [
+            {
+              "id": "questionKey",
+              "displayName": "questionKey",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "questionText",
+              "displayName": "questionText",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "platform",
+              "displayName": "platform",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "sourceUrl",
+              "displayName": "sourceUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "postUrl",
+              "displayName": "postUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "receivedAt",
+              "displayName": "receivedAt",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000006",
+      "name": "Read Question Log",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        970,
+        360
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "creator_question_intake"
+        },
+        "matchType": "anyCondition",
+        "filters": {
+          "conditions": []
+        },
+        "returnAll": true,
+        "options": {}
+      },
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1500,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000007",
+      "name": "Rank Content Topics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        300
+      ],
+      "parameters": {
+        "jsCode": "'use strict';\n\nconst MAX_QUESTION_LENGTH = 1200;\nconst MAX_FIELD_LENGTH = 1500;\n\nfunction clean(value) {\n  return typeof value === 'string' ? value.trim() : '';\n}\n\nfunction normalizeQuestion(value) {\n  return String(value ?? '')\n    .normalize('NFKC')\n    .replace(/[\\u064B-\\u065F\\u0670\\u0640]/g, '')\n    .replace(/[\\u0623\\u0625\\u0622\\u0671]/g, '\\u0627')\n    .replace(/\\u0649/g, '\\u064a')\n    .replace(/[\\u0660-\\u0669]/g, digit => String('\\u0660\\u0661\\u0662\\u0663\\u0664\\u0665\\u0666\\u0667\\u0668\\u0669'.indexOf(digit)))\n    .toLowerCase()\n    .replace(/[\\p{P}\\p{S}]+/gu, ' ')\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\nfunction validDate(value) {\n  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;\n  const date = new Date(value + 'T00:00:00.000Z');\n  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;\n}\n\nfunction validHttpsUrl(value) {\n  try {\n    if (typeof value !== 'string' || value.length > MAX_FIELD_LENGTH) return false;\n    const url = new URL(value);\n    const host = url.hostname.toLowerCase().replace(/\\.$/, '');\n    if (url.protocol !== 'https:' || !host || url.username || url.password) return false;\n    if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return false;\n    if (/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host) || host.includes(':') || !host.includes('.')) return false;\n    return true;\n  } catch {\n    return false;\n  }\n}\n\nfunction escapeHtml(value) {\n  return String(value ?? '').replace(/[&<>\"']/g, char => ({\n    '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;',\n  })[char]);\n}\n\nfunction safeLink(raw, label) {\n  if (!validHttpsUrl(raw)) return '';\n  return '<a rel=\"noopener noreferrer\" target=\"_blank\" href=\"' + escapeHtml(raw) + '\">' + escapeHtml(label) + '</a>';\n}\n\nfunction buildPlan(rows) {\n  const groups = new Map();\n  let ignoredRows = 0;\n\n  for (const raw of Array.isArray(rows) ? rows : []) {\n    const row = raw && typeof raw === 'object' && raw.json && typeof raw.json === 'object' ? raw.json : raw;\n    const questionText = clean(row?.questionText);\n    const key = normalizeQuestion(row?.questionKey || questionText);\n    if (!questionText || !key) { ignoredRows++; continue; }\n    const group = groups.get(key) || { key, questionText, count: 0, platforms: new Set(), sourceUrls: new Set(), postUrls: new Set(), dates: [] };\n    group.count++;\n    if (!group.questionText || questionText.length > group.questionText.length) group.questionText = questionText;\n    const platform = clean(row?.platform);\n    const sourceUrl = clean(row?.sourceUrl);\n    const postUrl = clean(row?.postUrl);\n    const date = clean(row?.receivedAt);\n    if (platform) group.platforms.add(platform);\n    if (validHttpsUrl(sourceUrl)) group.sourceUrls.add(sourceUrl);\n    if (validHttpsUrl(postUrl)) group.postUrls.add(postUrl);\n    if (validDate(date)) group.dates.push(date);\n    groups.set(key, group);\n  }\n\n  const all = [...groups.values()].map(group => ({\n    question: group.questionText,\n    count: group.count,\n    platforms: [...group.platforms].sort(),\n    sourceUrls: [...group.sourceUrls].slice(0, 5),\n    postUrls: [...group.postUrls].slice(0, 5),\n    lastReceivedAt: group.dates.sort().at(-1) || '',\n    idea: 'Suggested topic: Answer “' + group.questionText + '”',\n  })).sort((a, b) => b.count - a.count || b.lastReceivedAt.localeCompare(a.lastReceivedAt) || a.question.localeCompare(b.question, 'en'));\n\n  const repeated = all.filter(group => group.count >= 2);\n  const single = all.filter(group => group.count === 1);\n  const totalQuestions = all.reduce((sum, group) => sum + group.count, 0);\n  const state = totalQuestions ? 'review_ready' : 'no_questions';\n  const report = {\n    state,\n    totalQuestions,\n    distinctQuestions: all.length,\n    repeatedGroups: repeated.length,\n    repeatObservations: repeated.reduce((sum, group) => sum + group.count, 0),\n    repeated: repeated.slice(0, 30),\n    single: single.slice(0, 30),\n    truncated: repeated.length > 30 || single.length > 30,\n    ignoredRows,\n    caveat: 'Grouping uses normalized wording. Review related questions manually before choosing a topic.',\n  };\n  report.html = renderPlanHtml(report);\n  return report;\n}\n\nfunction renderPlanHtml(r){\n const list=groups=>groups.map(g=>{\n  const links=[...g.sourceUrls.map((u,i)=>safeLink(u,'Source '+(i+1))),...g.postUrls.map((u,i)=>safeLink(u,'Post '+(i+1)))]\n  return '<li><strong>'+escapeHtml(g.count>1?g.idea:g.question)+'</strong><br>'+[g.count+' entries',...g.platforms,g.lastReceivedAt].filter(Boolean).map(escapeHtml).join(' · ')+(links.length?'<br>'+links.join(' · '):'')+'</li>'\n }).join('')\n return '<main lang=\"en\" dir=\"ltr\" style=\"font-family:system-ui;max-width:760px;margin:24px auto;line-height:1.6\"><h1>Content topic review</h1><p>Questions logged: '+r.totalQuestions+' · Recurring topics: '+r.repeatedGroups+'</p><h2>Repeated questions</h2>'+(r.repeated.length?'<ol>'+list(r.repeated)+'</ol>':'<p>No repeated questions yet.</p>')+(r.single.length?'<h2>Asked once</h2><ul>'+list(r.single)+'</ul>':'')+(!r.totalQuestions?'<p>Use Log Audience Question to add your first entry.</p>':'')+(r.truncated?'<p>Showing up to 30 topics per section. See the table for all entries.</p>':'')+(r.ignoredRows?'<p>Invalid rows skipped: '+r.ignoredRows+'</p>':'')+'<p>'+escapeHtml(r.caveat)+'</p></main>'\n}\nreturn [{json:buildPlan($input.all().map(item=>item.json))}];"
+      }
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000008",
+      "name": "Show Input Errors",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        710,
+        530
+      ],
+      "parameters": {
+        "jsCode": "function escapeHtml(value) {\n  return String(value ?? '').replace(/[&<>\"']/g, char => ({\n    '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;',\n  })[char]);\n}\n\nconst errors=$input.first().json.errors||[];return [{json:{html:'<main lang=\"en\" dir=\"ltr\" style=\"font-family:system-ui;max-width:760px;margin:24px auto;line-height:1.6\"><h1>Check the question details</h1><ul>'+errors.map(x=>'<li>'+escapeHtml(x)+'</li>').join('')+'</ul></main>'}}];"
+      }
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000009",
+      "name": "Show Save Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        970,
+        80
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{html:'<main lang=\"en\" dir=\"ltr\" style=\"font-family:system-ui;max-width:760px;margin:24px auto;line-height:1.6\"><h1>Save not confirmed</h1><p>Check table access and column names. Look for an existing entry before retrying.</p></main>'}}];"
+      }
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000010",
+      "name": "Show Read Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        550
+      ],
+      "parameters": {
+        "jsCode": "return [{json:{html:'<main lang=\"en\" dir=\"ltr\" style=\"font-family:system-ui;max-width:760px;margin:24px auto;line-height:1.6\"><h1>Could not read questions</h1><p>Check table access and run Review Content Topics again. The question may already be saved.</p></main>'}}];"
+      }
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000011",
+      "name": "Display Report",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        1460,
+        300
+      ],
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "={{ $json.html }}"
+      }
+    },
+    {
+      "id": "d3a6f5a2-03aa-4ac9-91a0-000000000012",
+      "name": "Setup Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -180
+      ],
+      "parameters": {
+        "width": 1180,
+        "height": 370,
+        "content": "## Audience Question Content Planner\nCreate creator_question_intake with the six text columns listed in README.md. Connect both table nodes.\n\nUse Log Audience Question once per observation. Use Review Content Topics to refresh the report without inserting another row.\n\nKeep both forms internal. Remove personal details. Review suggested topics before publishing. No social account is connected."
+      }
+    }
+  ],
+  "connections": {
+    "Log Audience Question": {
+      "main": [
+        [
+          {
+            "node": "Validate Question",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Review Content Topics": {
+      "main": [
+        [
+          {
+            "node": "Read Question Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Question": {
+      "main": [
+        [
+          {
+            "node": "Valid Question?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid Question?": {
+      "main": [
+        [
+          {
+            "node": "Save Question",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show Input Errors",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Question": {
+      "main": [
+        [
+          {
+            "node": "Read Question Log",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show Save Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Question Log": {
+      "main": [
+        [
+          {
+            "node": "Rank Content Topics",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Show Read Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rank Content Topics": {
+      "main": [
+        [
+          {
+            "node": "Display Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Show Input Errors": {
+      "main": [
+        [
+          {
+            "node": "Display Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Show Save Error": {
+      "main": [
+        [
+          {
+            "node": "Display Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Show Read Error": {
+      "main": [
+        [
+          {
+            "node": "Display Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": false,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none"
+  }
+}
